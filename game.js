@@ -137,11 +137,24 @@
     },
   ];
 
+  // Narrow passages with wooden barriers along the channel
+  const barriers = [
+    {
+      s: totalChannelLen * 0.36,
+      blockedSide: -1, // -1 = left side blocked, +1 = right side blocked
+    },
+    {
+      s: totalChannelLen * 0.62,
+      blockedSide: 1,
+    },
+  ];
+
   // Game state
   const state = {
     time: 0,
     bargeS: 70, // distance along channel
     bargeV: 0,  // velocity along channel
+    bargeOffset: 0, // lateral offset across channel (-14 to +14)
     player: {
       x: 1030,
       y: 165,
@@ -173,6 +186,7 @@
   function resetGame() {
     state.bargeS = startS;
     state.bargeV = 0;
+    state.bargeOffset = 0;
     state.won = false;
     winOverlay.classList.add("hidden");
     state.player.x = 1030;
@@ -330,6 +344,17 @@
           (state.keys.has("s") || state.keys.has("arrowdown") ? 1 : 0)
         : 0;
 
+    // Lateral barge steering while engaged at capstan
+    if (state.player.engaged === "capstan") {
+      const steerInput =
+        (state.keys.has("d") || state.keys.has("arrowright") ? 1 : 0) -
+        (state.keys.has("a") || state.keys.has("arrowleft") ? 1 : 0);
+      state.bargeOffset = Math.max(
+        -14,
+        Math.min(14, state.bargeOffset + steerInput * 26 * dt)
+      );
+    }
+
     if (windInput !== 0) {
       // Anchor chain resistance: winding against high tension slows the capstan
       const loadResistance = windInput > 0 ? Math.max(0.28, 1 - state.ropeTension * 0.72) : 1;
@@ -391,7 +416,22 @@
     totalForce += drag;
 
     state.bargeV += totalForce * dt;
-    state.bargeS = Math.max(40, Math.min(totalChannelLen - 35, state.bargeS + state.bargeV * dt));
+    let nextS = Math.max(40, Math.min(totalChannelLen - 35, state.bargeS + state.bargeV * dt));
+
+    // Check wooden barriers at narrow passages
+    for (const b of barriers) {
+      const distToBarrier = Math.abs(nextS - b.s);
+      if (distToBarrier < 20) {
+        const isBlocked =
+          (b.blockedSide < 0 && state.bargeOffset < 3) ||
+          (b.blockedSide > 0 && state.bargeOffset > -3);
+        if (isBlocked && state.bargeS < b.s && nextS >= b.s - 18) {
+          nextS = b.s - 18;
+          state.bargeV = Math.min(0, state.bargeV);
+        }
+      }
+    }
+    state.bargeS = nextS;
 
     // Update water particles (flowing downstream)
     const flowMult = state.sluiceOpen ? 1.0 : 0.3;
@@ -425,6 +465,7 @@
       controlsHint.innerHTML =
         '<span><kbd>W</kbd>/<kbd>↑</kbd> Wind</span>' +
         '<span><kbd>S</kbd>/<kbd>↓</kbd> Unwind</span>' +
+        '<span><kbd>A</kbd>/<kbd>D</kbd> Steer Barge</span>' +
         '<span><kbd>Space</kbd> Brake</span>' +
         '<span><kbd>F</kbd> / <kbd>Esc</kbd> Step Away</span>';
     } else {
@@ -590,6 +631,32 @@
     ctx.fill();
     ctx.restore();
 
+    // Narrow water passages & wooden barriers
+    for (const b of barriers) {
+      const bPos = sampleChannelAt(b.s);
+      ctx.save();
+      ctx.translate(bPos.x, bPos.y);
+      ctx.rotate(bPos.angle);
+
+      // Stone/timber pilings narrowing the passage
+      ctx.fillStyle = "#4f4739";
+      ctx.fillRect(-10, -34, 20, 10);
+      ctx.fillRect(-10, 24, 20, 10);
+
+      // Wooden barrier boom blocking one side
+      ctx.fillStyle = "#7a4e2d";
+      ctx.strokeStyle = "#3d2616";
+      ctx.lineWidth = 2;
+      if (b.blockedSide < 0) {
+        ctx.fillRect(-5, -26, 10, 28);
+        ctx.strokeRect(-5, -26, 10, 28);
+      } else {
+        ctx.fillRect(-5, -2, 10, 28);
+        ctx.strokeRect(-5, -2, 10, 28);
+      }
+      ctx.restore();
+    }
+
     // Sluice gate near upper terrace
     const gatePos = sampleChannelAt(totalChannelLen * 0.82);
     ctx.save();
@@ -677,11 +744,15 @@
 
   function drawBargeAndRope() {
     const pos = sampleChannelAt(state.bargeS);
+    const nx = -Math.sin(pos.angle);
+    const ny = Math.cos(pos.angle);
+    const bx = pos.x + nx * state.bargeOffset;
+    const by = pos.y + ny * state.bargeOffset;
     const bob = Math.sin(state.time * 2.8) * 2.2;
 
     // Anchor chain from capstan to barge bow
-    const bowX = pos.x + Math.cos(pos.angle) * 28;
-    const bowY = pos.y + Math.sin(pos.angle) * 28 + bob;
+    const bowX = bx + Math.cos(pos.angle) * 28;
+    const bowY = by + Math.sin(pos.angle) * 28 + bob;
     const dist = Math.hypot(state.capstan.x - bowX, state.capstan.y - bowY);
     const slack = Math.max(0, state.ropeLength - dist);
 
@@ -720,7 +791,7 @@
 
     // Barge hull
     ctx.save();
-    ctx.translate(pos.x, pos.y + bob);
+    ctx.translate(bx, by + bob);
     ctx.rotate(pos.angle);
 
     // Water wake
