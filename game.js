@@ -374,10 +374,24 @@
 
   function getCurrentAt(s) {
     const lvl = levels[state.levelIndex];
-    const base = state.sluiceOpen ? lvl.currentBase : lvl.currentBase * 0.35;
-    const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? lvl.currentSurge : lvl.currentSurge * 0.35);
+    // Sluice direction: when open (DOWNSTREAM), full current flows; when diverted, current is calmed
+    const base = state.sluiceOpen ? lvl.currentBase : lvl.currentBase * 0.25;
+    const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? lvl.currentSurge : lvl.currentSurge * 0.25);
     const sluiceBoost = s > totalChannelLen * 0.65 && state.sluiceOpen ? -10 : 0;
-    return base + surge + sluiceBoost;
+
+    // Panel positions modulate local water flow (angled panels deflect/calm current)
+    let panelFactor = 1.0;
+    const pos = sampleChannelAt(s);
+    for (const m of state.mirrors) {
+      const d = Math.hypot(pos.x - m.x, pos.y - m.y);
+      if (d < 220) {
+        // Panel angle determines how much flow it diverts (0.45x to 1.25x)
+        const align = Math.abs(Math.sin(m.angle));
+        panelFactor *= 0.45 + align * 0.8;
+      }
+    }
+
+    return (base + surge + sluiceBoost) * panelFactor;
   }
 
   function update(dt) {
@@ -537,7 +551,7 @@
     statTension.textContent = tensionPct >= 75 ? `${tensionPct}% (HIGH)` : `${tensionPct}%`;
     statTension.style.color = tensionPct >= 75 ? "#e6a85c" : "#f6f8ee";
     statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
-    statSluice.textContent = state.sluiceOpen ? "OPEN" : "CLOSED";
+    statSluice.textContent = state.sluiceOpen ? "CHANNEL" : "DIVERTED";
     statMode.textContent = state.player.engaged === "capstan" ? "CAPSTAN" : "WALKING";
 
     if (state.player.engaged === "capstan") {
