@@ -133,11 +133,20 @@
       actionText: "Toggle Sluice",
     },
     {
-      id: "mirrorSwitch",
-      label: "Mirror Switch",
-      x: 990,
-      y: 185,
-      actionText: "Rotate Mirrors (+45°)",
+      id: "mirrorSwitch1",
+      label: "Mirror Switch 1",
+      mirrorIndex: 0,
+      x: 935,
+      y: 205,
+      actionText: "Rotate Mirror 1 (+45°)",
+    },
+    {
+      id: "mirrorSwitch2",
+      label: "Mirror Switch 2",
+      mirrorIndex: 1,
+      x: 1035,
+      y: 175,
+      actionText: "Rotate Mirror 2 (+45°)",
     },
     {
       id: "capstan",
@@ -295,10 +304,9 @@
             state.player.y = near.y + 12;
           } else if (near.id === "sluice") {
             state.sluiceOpen = !state.sluiceOpen;
-          } else if (near.id === "mirrorSwitch") {
-            for (const m of state.mirrors) {
-              m.targetAngle += Math.PI / 4;
-            }
+          } else if (near.mirrorIndex !== undefined) {
+            const m = state.mirrors[near.mirrorIndex];
+            m.targetAngle += Math.PI / 4;
           }
         }
       }
@@ -741,9 +749,23 @@
   }
 
   function drawMirrorsAndSwitch() {
-    // Mirror switch lever
-    const sw = interactionPoints.find((p) => p.id === "mirrorSwitch");
-    if (sw) {
+    // Draw each switch and its connection to its corresponding mirror panel
+    for (const sw of interactionPoints) {
+      if (sw.mirrorIndex === undefined) continue;
+      const m = state.mirrors[sw.mirrorIndex];
+
+      // Connecting cable between switch and mirror panel
+      ctx.save();
+      ctx.strokeStyle = "rgba(216, 230, 195, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sw.x, sw.y);
+      ctx.lineTo(m.x, m.y);
+      ctx.stroke();
+      ctx.restore();
+
+      // Switch lever
       ctx.save();
       ctx.translate(sw.x, sw.y);
       ctx.fillStyle = "#5b5342";
