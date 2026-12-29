@@ -2,6 +2,7 @@
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
 
+  const statLevel = document.getElementById("stat-level");
   const statProgress = document.getElementById("stat-progress");
   const statTension = document.getElementById("stat-tension");
   const statBrake = document.getElementById("stat-brake");
@@ -9,6 +10,9 @@
   const statMode = document.getElementById("stat-mode");
   const controlsHint = document.getElementById("controls-hint");
   const winOverlay = document.getElementById("win-overlay");
+  const winTitle = document.getElementById("win-title");
+  const winDesc = document.getElementById("win-desc");
+  const nextLevelBtn = document.getElementById("next-level-btn");
   const restartBtn = document.getElementById("restart-btn");
 
   // Logical coordinate space (16:9) scaled to fit any screen
@@ -137,22 +141,44 @@
     },
   ];
 
-  // Narrow passages with wooden barriers along the channel
-  const barriers = [
+  // Level definitions
+  const levels = [
     {
-      s: totalChannelLen * 0.36,
-      blockedSide: -1, // -1 = left side blocked, +1 = right side blocked
+      id: 1,
+      name: "Calm Terraces",
+      currentBase: -16,
+      currentSurge: 4,
+      barriers: [],
     },
     {
-      s: totalChannelLen * 0.62,
-      blockedSide: 1,
+      id: 2,
+      name: "Timber Narrows",
+      currentBase: -28,
+      currentSurge: 8,
+      barriers: [
+        { s: totalChannelLen * 0.36, blockedSide: -1 },
+        { s: totalChannelLen * 0.62, blockedSide: 1 },
+      ],
+    },
+    {
+      id: 3,
+      name: "Monsoon Gorge",
+      currentBase: -36,
+      currentSurge: 12,
+      barriers: [
+        { s: totalChannelLen * 0.28, blockedSide: -1 },
+        { s: totalChannelLen * 0.50, blockedSide: 1 },
+        { s: totalChannelLen * 0.72, blockedSide: -1 },
+      ],
     },
   ];
 
   // Game state
   const state = {
     time: 0,
-    bargeS: 70, // distance along channel
+    levelIndex: 1, // Start on Level 2 (combines moving currents, chain resistance, and obstacles)
+    unlockedLevel: 2,
+    bargeS: startS, // distance along channel
     bargeV: 0,  // velocity along channel
     bargeOffset: 0, // lateral offset across channel (-14 to +14)
     player: {
@@ -207,6 +233,12 @@
   }
   resetGame();
   restartBtn.addEventListener("click", resetGame);
+  nextLevelBtn.addEventListener("click", () => {
+    if (state.levelIndex < levels.length - 1) {
+      state.levelIndex++;
+      resetGame();
+    }
+  });
 
   // Initialize water flow particles
   for (let i = 0; i < 48; i++) {
@@ -262,6 +294,12 @@
     if (k === "r") {
       resetGame();
   restartBtn.addEventListener("click", resetGame);
+  nextLevelBtn.addEventListener("click", () => {
+    if (state.levelIndex < levels.length - 1) {
+      state.levelIndex++;
+      resetGame();
+    }
+  });
     }
     state.keys.add(k);
   });
@@ -312,10 +350,9 @@
   });
 
   function getCurrentAt(s) {
-    // Base downstream current (negative s direction), stronger when sluice is open
-    const base = state.sluiceOpen ? -28 : -9;
-    // Gentle pulsing surge + slightly faster flow near the upper sluice
-    const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? 8 : 3);
+    const lvl = levels[state.levelIndex];
+    const base = state.sluiceOpen ? lvl.currentBase : lvl.currentBase * 0.35;
+    const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? lvl.currentSurge : lvl.currentSurge * 0.35);
     const sluiceBoost = s > totalChannelLen * 0.65 && state.sluiceOpen ? -10 : 0;
     return base + surge + sluiceBoost;
   }
@@ -419,7 +456,8 @@
     let nextS = Math.max(40, Math.min(totalChannelLen - 35, state.bargeS + state.bargeV * dt));
 
     // Check wooden barriers at narrow passages
-    for (const b of barriers) {
+    const activeBarriers = levels[state.levelIndex].barriers;
+    for (const b of activeBarriers) {
       const distToBarrier = Math.abs(nextS - b.s);
       if (distToBarrier < 20) {
         const isBlocked =
@@ -446,10 +484,23 @@
     // Check destination arrival
     if (!state.won && state.bargeS >= destS) {
       state.won = true;
+      const lvl = levels[state.levelIndex];
+      if (state.levelIndex + 1 > state.unlockedLevel - 1 && state.levelIndex + 1 < levels.length) {
+        state.unlockedLevel = state.levelIndex + 2;
+      }
+      winTitle.textContent = `Level ${lvl.id} Complete!`;
+      if (state.levelIndex < levels.length - 1) {
+        winDesc.textContent = `You conquered ${lvl.name}. Level ${lvl.id + 1} (${levels[state.levelIndex + 1].name}) is now unlocked!`;
+        nextLevelBtn.style.display = "inline-block";
+      } else {
+        winDesc.textContent = `You mastered ${lvl.name} and completed all levels!`;
+        nextLevelBtn.style.display = "none";
+      }
       winOverlay.classList.remove("hidden");
     }
 
     // Update HUD
+    statLevel.textContent = `${levels[state.levelIndex].id} - ${levels[state.levelIndex].name}`;
     const progress = Math.round(
       ((state.bargeS - startS) / (destS - startS)) * 100
     );
@@ -632,7 +683,7 @@
     ctx.restore();
 
     // Narrow water passages & wooden barriers
-    for (const b of barriers) {
+    for (const b of levels[state.levelIndex].barriers) {
       const bPos = sampleChannelAt(b.s);
       ctx.save();
       ctx.translate(bPos.x, bPos.y);

@@ -15,6 +15,10 @@
         <h1>Terrace Barge &amp; Capstan</h1>
         <div class="stats">
           <div class="stat">
+            <span class="label">Level</span>
+            <span id="stat-level" class="value">1</span>
+          </div>
+          <div class="stat">
             <span class="label">Progress</span>
             <span id="stat-progress" class="value">0%</span>
           </div>
@@ -48,9 +52,12 @@
 
     <div id="win-overlay" class="win-overlay hidden">
       <div class="win-card">
-        <h2>Barge Docked!</h2>
-        <p>You safely hauled the cargo barge to the upper terrace quay.</p>
-        <button id="restart-btn" type="button">Restart Level (R)</button>
+        <h2 id="win-title">Level Complete!</h2>
+        <p id="win-desc">You safely hauled the cargo barge to the upper terrace quay.</p>
+        <div style="display: flex; gap: 10px; justify-content: center;">
+          <button id="next-level-btn" type="button">Next Level</button>
+          <button id="restart-btn" type="button">Restart (R)</button>
+        </div>
       </div>
     </div>
   </div>
