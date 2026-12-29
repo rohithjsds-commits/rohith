@@ -331,7 +331,9 @@
         : 0;
 
     if (windInput !== 0) {
-      const targetVel = windInput * 3.0;
+      // Anchor chain resistance: winding against high tension slows the capstan
+      const loadResistance = windInput > 0 ? Math.max(0.28, 1 - state.ropeTension * 0.72) : 1;
+      const targetVel = windInput * 3.0 * loadResistance;
       if (windInput < 0 && state.capstan.brake) {
         // Ratchet pawl prevents unwinding while engaged
         state.capstan.angVel = 0;
@@ -412,7 +414,9 @@
       ((state.bargeS - startS) / (destS - startS)) * 100
     );
     statProgress.textContent = `${Math.max(0, Math.min(100, progress))}%`;
-    statTension.textContent = `${Math.round(state.ropeTension * 100)}%`;
+    const tensionPct = Math.round(state.ropeTension * 100);
+    statTension.textContent = tensionPct >= 75 ? `${tensionPct}% (HIGH)` : `${tensionPct}%`;
+    statTension.style.color = tensionPct >= 75 ? "#e6a85c" : "#f6f8ee";
     statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
     statSluice.textContent = state.sluiceOpen ? "OPEN" : "CLOSED";
     statMode.textContent = state.player.engaged === "capstan" ? "CAPSTAN" : "WALKING";
@@ -686,9 +690,11 @@
 
     const linkCount = Math.max(8, Math.floor(dist / 14));
     const linkColor =
-      state.ropeTension > 0.65
+      state.ropeTension > 0.75
+        ? "#e06d53"
+        : state.ropeTension > 0.4
         ? "#e6a85c"
-        : state.ropeTension > 0.2
+        : state.ropeTension > 0.15
         ? "#b8c0c4"
         : "#7e888c";
 
