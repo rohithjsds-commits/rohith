@@ -7,6 +7,7 @@
   const statTension = document.getElementById("stat-tension");
   const statBrake = document.getElementById("stat-brake");
   const statSluice = document.getElementById("stat-sluice");
+  const statLane = document.getElementById("stat-lane");
   const statMode = document.getElementById("stat-mode");
   const controlsHint = document.getElementById("controls-hint");
   const winOverlay = document.getElementById("win-overlay");
@@ -384,9 +385,9 @@
     state.mouseDragging = false;
   });
 
-  function getCurrentAt(s) {
+  function getCurrentAt(s, laneOffset = state.bargeOffset) {
     const lvl = levels[state.levelIndex];
-    // Sluice direction: when open (DOWNSTREAM), full current flows; when diverted, current is calmed
+    // Sluice direction: when open (CHANNEL), full current flows; when diverted, current is calmed
     const base = state.sluiceOpen ? lvl.currentBase : lvl.currentBase * 0.25;
     const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? lvl.currentSurge : lvl.currentSurge * 0.25);
     const sluiceBoost = s > totalChannelLen * 0.65 && state.sluiceOpen ? -10 : 0;
@@ -397,13 +398,15 @@
     for (const m of state.mirrors) {
       const d = Math.hypot(pos.x - m.x, pos.y - m.y);
       if (d < 220) {
-        // Panel angle determines how much flow it diverts (0.45x to 1.25x)
         const align = Math.abs(Math.sin(m.angle));
         panelFactor *= 0.45 + align * 0.8;
       }
     }
 
-    return (base + surge + sluiceBoost) * panelFactor;
+    // Two separate water lanes with opposite current directions:
+    // Lane 1 (offset < 0): Downstream (-s); Lane 2 (offset >= 0): Upstream eddy (+s)
+    const laneDir = laneOffset < 0 ? 1 : -0.45;
+    return (base + surge + sluiceBoost) * panelFactor * laneDir;
   }
 
   function update(dt) {
@@ -525,12 +528,16 @@
     }
     state.bargeS = nextS;
 
-    // Update water particles (flowing downstream)
+    // Update water particles: Lane 1 (offset < 0) flows downstream, Lane 2 (offset >= 0) flows upstream
     const flowMult = state.sluiceOpen ? 1.0 : 0.3;
     for (const p of state.waterParticles) {
-      p.s -= p.speed * flowMult * dt;
+      const dir = p.offset < 0 ? -1 : 0.65;
+      p.s += dir * p.speed * flowMult * dt;
       if (p.s < 0) {
         p.s = totalChannelLen;
+        p.offset = (Math.random() - 0.5) * 26;
+      } else if (p.s > totalChannelLen) {
+        p.s = 0;
         p.offset = (Math.random() - 0.5) * 26;
       }
     }
@@ -564,6 +571,7 @@
     statTension.style.color = tensionPct >= 75 ? "#e6a85c" : "#f6f8ee";
     statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
     statSluice.textContent = state.sluiceOpen ? "CHANNEL" : "DIVERTED";
+    statLane.textContent = state.bargeOffset < 0 ? "LANE 1 (DOWN)" : "LANE 2 (UP)";
     statMode.textContent = state.player.engaged === "capstan" ? "CAPSTAN" : "WALKING";
 
     if (state.player.engaged === "capstan") {
@@ -687,6 +695,14 @@
     ctx.lineWidth = 26;
     ctx.stroke();
 
+    // Center divider separating the two water lanes
+    ctx.save();
+    ctx.strokeStyle = "rgba(180, 170, 145, 0.55)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 8]);
+    ctx.stroke();
+    ctx.restore();
+
     // Flowing water streaks & directional chevrons
     for (const p of state.waterParticles) {
       const pos = sampleChannelAt(p.s);
@@ -697,8 +713,8 @@
 
       ctx.save();
       ctx.translate(px, py);
-      // Point downstream (opposite of channel +s direction)
-      ctx.rotate(pos.angle + Math.PI);
+      // Lane 1 (offset < 0) points downstream; Lane 2 (offset >= 0) points upstream
+      ctx.rotate(p.offset < 0 ? pos.angle + Math.PI : pos.angle);
       ctx.strokeStyle = state.sluiceOpen
         ? "rgba(215, 248, 255, 0.55)"
         : "rgba(215, 248, 255, 0.3)";
