@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terrace Barge & Capstan</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+
+    <div id="hud">
+      <div class="hud-panel">
+        <h1>Terrace Barge &amp; Capstan</h1>
+        <div class="stats">
+          <div class="stat">
+            <span class="label">Progress</span>
+            <span id="stat-progress" class="value">0%</span>
+          </div>
+          <div class="stat">
+            <span class="label">Rope Tension</span>
+            <span id="stat-tension" class="value">0%</span>
+          </div>
+          <div class="stat">
+            <span class="label">Brake</span>
+            <span id="stat-brake" class="value">OFF</span>
+          </div>
+          <div class="stat">
+            <span class="label">Sluice</span>
+            <span id="stat-sluice" class="value">OPEN</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-hint">
+        <span><kbd>W</kbd> / <kbd>↑</kbd> Wind Capstan</span>
+        <span><kbd>S</kbd> / <kbd>↓</kbd> Unwind</span>
+        <span><kbd>Space</kbd> Ratchet Brake</span>
+        <span><kbd>E</kbd> Toggle Sluice</span>
+        <span><kbd>R</kbd> Reset</span>
+        <span>Mouse: Drag Capstan</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

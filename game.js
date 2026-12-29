@@ -1,0 +1,558 @@
+(() => {
+  const canvas = document.getElementById("game-canvas");
+  const ctx = canvas.getContext("2d");
+
+  const statProgress = document.getElementById("stat-progress");
+  const statTension = document.getElementById("stat-tension");
+  const statBrake = document.getElementById("stat-brake");
+  const statSluice = document.getElementById("stat-sluice");
+
+  // Logical coordinate space (16:9) scaled to fit any screen
+  const WORLD_W = 1280;
+  const WORLD_H = 720;
+
+  let viewScale = 1;
+  let viewOffsetX = 0;
+  let viewOffsetY = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const scaleX = window.innerWidth / WORLD_W;
+    const scaleY = window.innerHeight / WORLD_H;
+    viewScale = Math.min(scaleX, scaleY);
+    viewOffsetX = (window.innerWidth - WORLD_W * viewScale) * 0.5;
+    viewOffsetY = (window.innerHeight - WORLD_H * viewScale) * 0.5;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Channel spline points from lower-left basin up through terraced levels to upper-right quay
+  const channelPoints = [
+    { x: 110, y: 615 },
+    { x: 260, y: 595 },
+    { x: 420, y: 530 },
+    { x: 560, y: 475 },
+    { x: 720, y: 395 },
+    { x: 875, y: 325 },
+    { x: 1030, y: 245 },
+    { x: 1140, y: 220 },
+  ];
+
+  // Precompute channel arc-length table for smooth 1D-along-channel barge movement
+  const channelSamples = [];
+  let totalChannelLen = 0;
+  (function buildChannelTable() {
+    const stepsPerSeg = 24;
+    let prev = channelPoints[0];
+    channelSamples.push({ x: prev.x, y: prev.y, s: 0, angle: 0 });
+    for (let i = 0; i < channelPoints.length - 1; i++) {
+      const p0 = channelPoints[Math.max(0, i - 1)];
+      const p1 = channelPoints[i];
+      const p2 = channelPoints[i + 1];
+      const p3 = channelPoints[Math.min(channelPoints.length - 1, i + 2)];
+      for (let step = 1; step <= stepsPerSeg; step++) {
+        const t = step / stepsPerSeg;
+        const pt = catmullRom(p0, p1, p2, p3, t);
+        const dx = pt.x - prev.x;
+        const dy = pt.y - prev.y;
+        totalChannelLen += Math.hypot(dx, dy);
+        channelSamples.push({
+          x: pt.x,
+          y: pt.y,
+          s: totalChannelLen,
+          angle: Math.atan2(dy, dx),
+        });
+        prev = pt;
+      }
+    }
+  })();
+
+  function catmullRom(p0, p1, p2, p3, t) {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return {
+      x:
+        0.5 *
+        (2 * p1.x +
+          (-p0.x + p2.x) * t +
+          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+      y:
+        0.5 *
+        (2 * p1.y +
+          (-p0.y + p2.y) * t +
+          (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+          (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+    };
+  }
+
+  function sampleChannelAt(s) {
+    const clamped = Math.max(0, Math.min(totalChannelLen, s));
+    let lo = 0;
+    let hi = channelSamples.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (channelSamples[mid].s <= clamped) lo = mid;
+      else hi = mid;
+    }
+    const a = channelSamples[lo];
+    const b = channelSamples[hi];
+    const span = b.s - a.s || 1;
+    const t = (clamped - a.s) / span;
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      angle: a.angle + (b.angle - a.angle) * t,
+    };
+  }
+
+  // Game state
+  const state = {
+    time: 0,
+    bargeS: 70, // distance along channel
+    bargeV: 0,  // velocity along channel
+    capstan: {
+      x: 1125,
+      y: 145,
+      radius: 34,
+      angle: 0,
+      angVel: 0,
+      brake: false,
+    },
+    ropeLength: 0,
+    ropeTension: 0,
+    sluiceOpen: true,
+    keys: new Set(),
+    mouseDragging: false,
+    lastMouseAngle: 0,
+    waterParticles: [],
+  };
+
+  function resetGame() {
+    state.bargeS = 70;
+    state.bargeV = 0;
+    state.capstan.angle = 0;
+    state.capstan.angVel = 0;
+    state.capstan.brake = false;
+    state.sluiceOpen = true;
+    const bargePos = sampleChannelAt(state.bargeS);
+    state.ropeLength = Math.hypot(
+      state.capstan.x - bargePos.x,
+      state.capstan.y - bargePos.y
+    );
+    state.ropeTension = 0;
+  }
+  resetGame();
+
+  // Initialize water flow particles
+  for (let i = 0; i < 48; i++) {
+    state.waterParticles.push({
+      s: Math.random() * totalChannelLen,
+      offset: (Math.random() - 0.5) * 26,
+      speed: 28 + Math.random() * 24,
+      size: 1.5 + Math.random() * 2.2,
+    });
+  }
+
+  // Input handling
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
+      e.preventDefault();
+    }
+    if (k === " " && !state.keys.has(" ")) {
+      state.capstan.brake = !state.capstan.brake;
+    }
+    if (k === "e" && !state.keys.has("e")) {
+      state.sluiceOpen = !state.sluiceOpen;
+    }
+    if (k === "r") {
+      resetGame();
+    }
+    state.keys.add(k);
+  });
+
+  window.addEventListener("keyup", (e) => {
+    state.keys.delete(e.key.toLowerCase());
+  });
+
+  function screenToWorld(clientX, clientY) {
+    return {
+      x: (clientX - viewOffsetX) / viewScale,
+      y: (clientY - viewOffsetY) / viewScale,
+    };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const pt = screenToWorld(e.clientX, e.clientY);
+    const dist = Math.hypot(pt.x - state.capstan.x, pt.y - state.capstan.y);
+    if (dist <= state.capstan.radius * 2.1) {
+      state.mouseDragging = true;
+      state.lastMouseAngle = Math.atan2(
+        pt.y - state.capstan.y,
+        pt.x - state.capstan.x
+      );
+      canvas.setPointerCapture(e.pointerId);
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!state.mouseDragging) return;
+    const pt = screenToWorld(e.clientX, e.clientY);
+    const angle = Math.atan2(pt.y - state.capstan.y, pt.x - state.capstan.x);
+    let delta = angle - state.lastMouseAngle;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    state.lastMouseAngle = angle;
+
+    // Winding clockwise/counter-clockwise adjusts rope
+    state.capstan.angle += delta;
+    state.ropeLength = Math.max(
+      55,
+      Math.min(totalChannelLen + 100, state.ropeLength - delta * 28)
+    );
+  });
+
+  canvas.addEventListener("pointerup", () => {
+    state.mouseDragging = false;
+  });
+
+  function update(dt) {
+    state.time += dt;
+
+    // Capstan keyboard control
+    const windInput =
+      (state.keys.has("w") || state.keys.has("arrowup") ? 1 : 0) -
+      (state.keys.has("s") || state.keys.has("arrowdown") ? 1 : 0);
+
+    if (windInput !== 0) {
+      const targetVel = windInput * 3.2;
+      state.capstan.angVel += (targetVel - state.capstan.angVel) * Math.min(1, dt * 8);
+      if (windInput > 0 && state.capstan.brake) {
+        // Ratchet allows winding forward even with brake engaged
+      } else if (windInput < 0 && state.capstan.brake) {
+        state.capstan.angVel = 0;
+      }
+    } else {
+      state.capstan.angVel *= Math.pow(0.05, dt);
+    }
+
+    state.capstan.angle += state.capstan.angVel * dt;
+    state.ropeLength = Math.max(
+      55,
+      Math.min(totalChannelLen + 120, state.ropeLength - state.capstan.angVel * 30 * dt)
+    );
+
+    // Barge physics along channel
+    const bargePos = sampleChannelAt(state.bargeS);
+    const dx = state.capstan.x - bargePos.x;
+    const dy = state.capstan.y - bargePos.y;
+    const distToCapstan = Math.hypot(dx, dy);
+
+    // Downstream water current pushes barge back toward lower terrace
+    const currentForce = state.sluiceOpen ? -48 : -16;
+    let totalForce = currentForce;
+
+    // Towline spring force when taut
+    const stretch = distToCapstan - state.ropeLength;
+    if (stretch > 0) {
+      const k = 260;
+      const pull = stretch * k;
+      totalForce += pull;
+      state.ropeTension = Math.min(1, stretch / 45);
+    } else {
+      state.ropeTension *= Math.pow(0.02, dt);
+    }
+
+    // Water drag
+    const drag = -state.bargeV * 3.4;
+    totalForce += drag;
+
+    state.bargeV += totalForce * dt;
+    state.bargeS = Math.max(40, Math.min(totalChannelLen - 35, state.bargeS + state.bargeV * dt));
+
+    // Update water particles (flowing downstream)
+    const flowMult = state.sluiceOpen ? 1.0 : 0.3;
+    for (const p of state.waterParticles) {
+      p.s -= p.speed * flowMult * dt;
+      if (p.s < 0) {
+        p.s = totalChannelLen;
+        p.offset = (Math.random() - 0.5) * 26;
+      }
+    }
+
+    // Update HUD
+    const progress = Math.round(
+      ((state.bargeS - 40) / (totalChannelLen - 75)) * 100
+    );
+    statProgress.textContent = `${Math.max(0, Math.min(100, progress))}%`;
+    statTension.textContent = `${Math.round(state.ropeTension * 100)}%`;
+    statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
+    statSluice.textContent = state.sluiceOpen ? "OPEN" : "CLOSED";
+  }
+
+  function drawSkyAndHills() {
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+    skyGrad.addColorStop(0, "#87a99b");
+    skyGrad.addColorStop(0.45, "#b7cca8");
+    skyGrad.addColorStop(1, "#2c462f");
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // Distant misty mountains
+    ctx.fillStyle = "#5f7d68";
+    ctx.beginPath();
+    ctx.moveTo(0, 260);
+    ctx.quadraticCurveTo(220, 150, 480, 220);
+    ctx.quadraticCurveTo(760, 120, 1020, 185);
+    ctx.quadraticCurveTo(1160, 150, WORLD_W, 190);
+    ctx.lineTo(WORLD_W, WORLD_H);
+    ctx.lineTo(0, WORLD_H);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawTerraces() {
+    const terraces = [
+      { y: 180, color: "#4d7845", water: "#5d8c78", curve: 35 },
+      { y: 270, color: "#456e3f", water: "#55826f", curve: 45 },
+      { y: 365, color: "#3d6539", water: "#4c7866", curve: 50 },
+      { y: 465, color: "#345932", water: "#446e5d", curve: 55 },
+      { y: 565, color: "#2a4b2a", water: "#3b6253", curve: 45 },
+    ];
+
+    terraces.forEach((t, idx) => {
+      // Terrace paddy water surface
+      ctx.fillStyle = t.water;
+      ctx.beginPath();
+      ctx.moveTo(0, t.y);
+      ctx.bezierCurveTo(
+        WORLD_W * 0.3,
+        t.y + t.curve,
+        WORLD_W * 0.65,
+        t.y - t.curve * 0.7,
+        WORLD_W,
+        t.y - 40
+      );
+      ctx.lineTo(WORLD_W, WORLD_H);
+      ctx.lineTo(0, WORLD_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lush green rice shoots band
+      ctx.fillStyle = t.color;
+      ctx.beginPath();
+      ctx.moveTo(0, t.y + 18);
+      ctx.bezierCurveTo(
+        WORLD_W * 0.3,
+        t.y + t.curve + 18,
+        WORLD_W * 0.65,
+        t.y - t.curve * 0.7 + 18,
+        WORLD_W,
+        t.y - 22
+      );
+      ctx.lineTo(WORLD_W, WORLD_H);
+      ctx.lineTo(0, WORLD_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Stone/earth retaining bund along terrace edge
+      ctx.strokeStyle = idx % 2 === 0 ? "#6d5f47" : "#5e513c";
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, t.y);
+      ctx.bezierCurveTo(
+        WORLD_W * 0.3,
+        t.y + t.curve,
+        WORLD_W * 0.65,
+        t.y - t.curve * 0.7,
+        WORLD_W,
+        t.y - 40
+      );
+      ctx.stroke();
+    });
+  }
+
+  function drawWaterChannel() {
+    // Channel stone banks
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#5b5342";
+    ctx.lineWidth = 64;
+    ctx.beginPath();
+    channelSamples.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.stroke();
+
+    // Channel water
+    ctx.strokeStyle = "#2d6a76";
+    ctx.lineWidth = 48;
+    ctx.stroke();
+
+    // Subtle lighter water center
+    ctx.strokeStyle = "#3c8391";
+    ctx.lineWidth = 26;
+    ctx.stroke();
+
+    // Flowing water particles
+    ctx.fillStyle = "rgba(210, 245, 250, 0.45)";
+    for (const p of state.waterParticles) {
+      const pos = sampleChannelAt(p.s);
+      const nx = -Math.sin(pos.angle);
+      const ny = Math.cos(pos.angle);
+      ctx.beginPath();
+      ctx.arc(pos.x + nx * p.offset, pos.y + ny * p.offset, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Sluice gate near upper terrace
+    const gatePos = sampleChannelAt(totalChannelLen * 0.82);
+    ctx.save();
+    ctx.translate(gatePos.x, gatePos.y);
+    ctx.rotate(gatePos.angle);
+    ctx.fillStyle = "#4b382a";
+    ctx.fillRect(-6, -32, 12, 64);
+    ctx.fillStyle = state.sluiceOpen ? "#78b865" : "#d96b43";
+    ctx.fillRect(-3, state.sluiceOpen ? -28 : -16, 6, state.sluiceOpen ? 16 : 32);
+    ctx.restore();
+  }
+
+  function drawQuayAndCapstan() {
+    const cx = state.capstan.x;
+    const cy = state.capstan.y;
+
+    // Stone quay platform
+    ctx.fillStyle = "#7a705c";
+    ctx.strokeStyle = "#4f4739";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx - 58, cy - 50, 116, 100, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Capstan base
+    ctx.fillStyle = "#4a3828";
+    ctx.beginPath();
+    ctx.arc(cx, cy, state.capstan.radius + 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Capstan drum
+    ctx.fillStyle = "#7d5938";
+    ctx.beginPath();
+    ctx.arc(cx, cy, state.capstan.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating capstan bars
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.capstan.angle);
+    ctx.strokeStyle = "#c99a64";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(state.capstan.radius + 18, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Center pin
+    ctx.fillStyle = state.capstan.brake ? "#d96b43" : "#d8e6c3";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawBargeAndRope() {
+    const pos = sampleChannelAt(state.bargeS);
+    const bob = Math.sin(state.time * 2.8) * 2.2;
+
+    // Towline rope from capstan to barge bow
+    const bowX = pos.x + Math.cos(pos.angle) * 28;
+    const bowY = pos.y + Math.sin(pos.angle) * 28 + bob;
+    const dist = Math.hypot(state.capstan.x - bowX, state.capstan.y - bowY);
+    const slack = Math.max(0, state.ropeLength - dist);
+
+    ctx.strokeStyle =
+      state.ropeTension > 0.65
+        ? "#e6a85c"
+        : state.ropeTension > 0.2
+        ? "#d9c29c"
+        : "#b09c7a";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(state.capstan.x, state.capstan.y);
+    const midX = (state.capstan.x + bowX) * 0.5;
+    const midY = (state.capstan.y + bowY) * 0.5 + Math.min(45, slack * 0.35);
+    ctx.quadraticCurveTo(midX, midY, bowX, bowY);
+    ctx.stroke();
+
+    // Barge hull
+    ctx.save();
+    ctx.translate(pos.x, pos.y + bob);
+    ctx.rotate(pos.angle);
+
+    // Water wake
+    ctx.fillStyle = "rgba(215, 245, 250, 0.22)";
+    ctx.beginPath();
+    ctx.ellipse(-6, 0, 38, 17, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wooden hull
+    ctx.fillStyle = "#6e472b";
+    ctx.strokeStyle = "#3d2616";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(32, 0);
+    ctx.lineTo(18, -13);
+    ctx.lineTo(-28, -13);
+    ctx.lineTo(-32, 0);
+    ctx.lineTo(-28, 13);
+    ctx.lineTo(18, 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cargo crates
+    ctx.fillStyle = "#b58952";
+    ctx.fillRect(-18, -8, 14, 16);
+    ctx.fillStyle = "#9c7240";
+    ctx.fillRect(0, -7, 12, 14);
+
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+    ctx.save();
+    ctx.translate(viewOffsetX, viewOffsetY);
+    ctx.scale(viewScale, viewScale);
+
+    drawSkyAndHills();
+    drawTerraces();
+    drawWaterChannel();
+    drawQuayAndCapstan();
+    drawBargeAndRope();
+
+    ctx.restore();
+  }
+
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
