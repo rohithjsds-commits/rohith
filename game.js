@@ -133,6 +133,13 @@
       actionText: "Toggle Sluice",
     },
     {
+      id: "mirrorSwitch",
+      label: "Mirror Switch",
+      x: 990,
+      y: 185,
+      actionText: "Rotate Mirrors (+45°)",
+    },
+    {
       id: "capstan",
       label: "Capstan",
       x: 1125,
@@ -203,6 +210,10 @@
     ropeTension: 0,
     sluiceOpen: true,
     won: false,
+    mirrors: [
+      { x: 935, y: 140, angle: 0, targetAngle: 0 },
+      { x: 1035, y: 110, angle: Math.PI / 4, targetAngle: Math.PI / 4 },
+    ],
     keys: new Set(),
     mouseDragging: false,
     lastMouseAngle: 0,
@@ -284,6 +295,10 @@
             state.player.y = near.y + 12;
           } else if (near.id === "sluice") {
             state.sluiceOpen = !state.sluiceOpen;
+          } else if (near.id === "mirrorSwitch") {
+            for (const m of state.mirrors) {
+              m.targetAngle += Math.PI / 4;
+            }
           }
         }
       }
@@ -359,6 +374,11 @@
 
   function update(dt) {
     state.time += dt;
+
+    // Smoothly rotate mirror panels toward their target 45-degree increments
+    for (const m of state.mirrors) {
+      m.angle += (m.targetAngle - m.angle) * Math.min(1, dt * 10);
+    }
 
     // Player movement between interaction points when not engaged
     if (!state.player.engaged) {
@@ -720,6 +740,54 @@
     ctx.restore();
   }
 
+  function drawMirrorsAndSwitch() {
+    // Mirror switch lever
+    const sw = interactionPoints.find((p) => p.id === "mirrorSwitch");
+    if (sw) {
+      ctx.save();
+      ctx.translate(sw.x, sw.y);
+      ctx.fillStyle = "#5b5342";
+      ctx.fillRect(-10, 4, 20, 10);
+      ctx.strokeStyle = "#d8e6c3";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 6);
+      ctx.lineTo(0, -10);
+      ctx.stroke();
+      ctx.fillStyle = "#e6a85c";
+      ctx.beginPath();
+      ctx.arc(0, -12, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Rotating mirror panels
+    for (const m of state.mirrors) {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.fillStyle = "#4f4739";
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(m.angle);
+      // Reflected light beam
+      ctx.strokeStyle = "rgba(255, 245, 190, 0.28)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -90);
+      ctx.stroke();
+
+      // Mirror frame & glass
+      ctx.fillStyle = "#5c4632";
+      ctx.fillRect(-22, -4, 44, 8);
+      ctx.fillStyle = "#bfe6f2";
+      ctx.fillRect(-20, -2, 40, 4);
+      ctx.restore();
+    }
+  }
+
   function drawQuayAndCapstan() {
     const cx = state.capstan.x;
     const cy = state.capstan.y;
@@ -885,6 +953,7 @@
     drawSkyAndHills();
     drawTerraces();
     drawWaterChannel();
+    drawMirrorsAndSwitch();
     drawQuayAndCapstan();
     drawBargeAndRope();
     drawPlayerAndPrompts();
