@@ -201,6 +201,18 @@
         { s: totalChannelLen * 0.84, blockedSide: -1 },
       ],
     },
+    {
+      id: 5,
+      name: "Twin Lock",
+      currentBase: -50,
+      currentSurge: 18,
+      barriers: [
+        { s: totalChannelLen * 0.22, blockedSide: -1 },
+        { s: totalChannelLen * 0.42, blockedSide: 1 },
+        { s: totalChannelLen * 0.62, blockedSide: -1 },
+        { s: totalChannelLen * 0.80, blockedSide: 1 },
+      ],
+    },
   ];
 
   // Game state
@@ -605,11 +617,11 @@
 
     // Update HUD
     statLevel.textContent = `${levels[state.levelIndex].id} - ${levels[state.levelIndex].name}`;
-    const p1 = Math.max(0, Math.min(100, ((state.barges[0].s - startS) / (destS - startS)) * 100));
-    const p2 = Math.max(0, Math.min(100, ((state.barges[1].s - startS) / (destS - startS)) * 100));
+    const p1 = Math.round(Math.max(0, Math.min(100, ((state.barges[0].s - startS) / (destS - startS)) * 100)));
+    const p2 = Math.round(Math.max(0, Math.min(100, ((state.barges[1].s - startS) / (destS - startS)) * 100)));
     const progress = Math.round((p1 + p2) * 0.5);
-    statProgress.textContent = `${progress}%`;
-    const activePct = Math.round(state.activeBargeIndex === 0 ? p1 : p2);
+    statProgress.textContent = `B1:${p1}% B2:${p2}% (${progress}%)`;
+    const activePct = state.activeBargeIndex === 0 ? p1 : p2;
     statBarge.textContent = `BARGE ${state.activeBargeIndex + 1} (${activePct}%)`;
     const tensionPct = Math.round(state.ropeTension * 100);
     statTension.textContent = tensionPct >= 75 ? `${tensionPct}% (HIGH)` : `${tensionPct}%`;
