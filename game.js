@@ -8,6 +8,8 @@
   const statSluice = document.getElementById("stat-sluice");
   const statMode = document.getElementById("stat-mode");
   const controlsHint = document.getElementById("controls-hint");
+  const winOverlay = document.getElementById("win-overlay");
+  const restartBtn = document.getElementById("restart-btn");
 
   // Logical coordinate space (16:9) scaled to fit any screen
   const WORLD_W = 1280;
@@ -112,8 +114,10 @@
     };
   }
 
-  // Sluice gate position along channel
+  // Sluice gate & destination positions along channel
   const sluicePos = sampleChannelAt(totalChannelLen * 0.82);
+  const startS = 70;
+  const destS = totalChannelLen - 55;
 
   // Interaction points along the upper hillside path
   const interactionPoints = [
@@ -159,6 +163,7 @@
     ropeLength: 0,
     ropeTension: 0,
     sluiceOpen: true,
+    won: false,
     keys: new Set(),
     mouseDragging: false,
     lastMouseAngle: 0,
@@ -166,8 +171,10 @@
   };
 
   function resetGame() {
-    state.bargeS = 70;
+    state.bargeS = startS;
     state.bargeV = 0;
+    state.won = false;
+    winOverlay.classList.add("hidden");
     state.player.x = 1030;
     state.player.y = 165;
     state.player.engaged = null;
@@ -185,6 +192,7 @@
     state.ropeTension = 0;
   }
   resetGame();
+  restartBtn.addEventListener("click", resetGame);
 
   // Initialize water flow particles
   for (let i = 0; i < 48; i++) {
@@ -239,6 +247,7 @@
     }
     if (k === "r") {
       resetGame();
+  restartBtn.addEventListener("click", resetGame);
     }
     state.keys.add(k);
   });
@@ -351,8 +360,8 @@
     const dy = state.capstan.y - bargePos.y;
     const distToCapstan = Math.hypot(dx, dy);
 
-    // Downstream water current pushes barge back toward lower terrace
-    const currentForce = state.sluiceOpen ? -48 : -16;
+    // Calm downstream water current
+    const currentForce = state.sluiceOpen ? -18 : -6;
     let totalForce = currentForce;
 
     // Towline spring force when taut
@@ -383,9 +392,15 @@
       }
     }
 
+    // Check destination arrival
+    if (!state.won && state.bargeS >= destS) {
+      state.won = true;
+      winOverlay.classList.remove("hidden");
+    }
+
     // Update HUD
     const progress = Math.round(
-      ((state.bargeS - 40) / (totalChannelLen - 75)) * 100
+      ((state.bargeS - startS) / (destS - startS)) * 100
     );
     statProgress.textContent = `${Math.max(0, Math.min(100, progress))}%`;
     statTension.textContent = `${Math.round(state.ropeTension * 100)}%`;
@@ -523,6 +538,29 @@
       ctx.arc(pos.x + nx * p.offset, pos.y + ny * p.offset, p.size, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Destination marker at upper quay
+    const destPos = sampleChannelAt(destS);
+    ctx.save();
+    ctx.translate(destPos.x, destPos.y);
+    ctx.strokeStyle = state.won ? "#8cc979" : "rgba(230, 240, 200, 0.85)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Mooring flag
+    ctx.fillStyle = "#5c4632";
+    ctx.fillRect(18, -42, 3, 36);
+    ctx.fillStyle = state.won ? "#78b865" : "#e6a85c";
+    ctx.beginPath();
+    ctx.moveTo(21, -42);
+    ctx.lineTo(42, -35);
+    ctx.lineTo(21, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     // Sluice gate near upper terrace
     const gatePos = sampleChannelAt(totalChannelLen * 0.82);
