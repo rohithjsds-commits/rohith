@@ -16,8 +16,28 @@
   const winOverlay = document.getElementById("win-overlay");
   const winTitle = document.getElementById("win-title");
   const winDesc = document.getElementById("win-desc");
+  const winStats = document.getElementById("win-stats");
   const nextLevelBtn = document.getElementById("next-level-btn");
+  const replayBtn = document.getElementById("replay-btn");
   const restartBtn = document.getElementById("restart-btn");
+
+  // Lightweight Web Audio API sound effects
+  let audioCtx = null;
+  function playTone(freq, duration = 0.06, type = "triangle", gainVal = 0.08) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch (_) {}
+  }
 
   // Logical coordinate space (16:9) scaled to fit any screen
   const WORLD_W = 1280;
@@ -275,6 +295,8 @@
     sluiceOpen: true,
     waterLevel: 0.55, // 0.35 to 1.0 (monsoon runoff)
     timeLeft: 0,
+    elapsedTime: 0,
+    switchesUsed: 0,
     failed: false,
     won: false,
     mirrors: [
@@ -301,7 +323,11 @@
     state.bargeOffset = -11;
     state.won = false;
     state.failed = false;
+    state.elapsedTime = 0;
+    state.switchesUsed = 0;
     state.timeLeft = levels[state.levelIndex].timeLimit || 0;
+    winStats.textContent = "";
+    replayBtn.style.display = "none";
     winOverlay.classList.add("hidden");
     state.player.x = 1030;
     state.player.y = 165;
@@ -323,6 +349,10 @@
   }
   resetGame();
   restartBtn.addEventListener("click", resetGame);
+  replayBtn.addEventListener("click", () => {
+    state.levelIndex = 0;
+    resetGame();
+  });
   nextLevelBtn.addEventListener("click", () => {
     if (state.levelIndex < levels.length - 1) {
       state.levelIndex++;
@@ -374,9 +404,13 @@
             state.player.y = near.y + 12;
           } else if (near.id === "sluice") {
             state.sluiceOpen = !state.sluiceOpen;
+            state.switchesUsed++;
+            playTone(220, 0.08, "square", 0.05);
           } else if (near.mirrorIndex !== undefined) {
             const m = state.mirrors[near.mirrorIndex];
             m.targetAngle += Math.PI / 4;
+            state.switchesUsed++;
+            playTone(440, 0.07, "sine", 0.06);
           }
         }
       }
@@ -397,6 +431,10 @@
     if (k === "r") {
       resetGame();
   restartBtn.addEventListener("click", resetGame);
+  replayBtn.addEventListener("click", () => {
+    state.levelIndex = 0;
+    resetGame();
+  });
   nextLevelBtn.addEventListener("click", () => {
     if (state.levelIndex < levels.length - 1) {
       state.levelIndex++;
@@ -493,6 +531,7 @@
   function update(dt) {
     if (state.won || state.failed) return;
     state.time += dt;
+    state.elapsedTime += dt;
 
     // Countdown timer for timed final challenge
     const lvl = levels[state.levelIndex];
@@ -576,6 +615,7 @@
       state.capstan.lastTooth = currentTooth;
       if (state.capstan.brake) {
         state.capstan.pawlKick = 1;
+        playTone(320, 0.03, "triangle", 0.04);
       }
     }
     state.capstan.pawlKick = Math.max(0, state.capstan.pawlKick - dt * 8);
@@ -654,17 +694,26 @@
     const allDocked = state.barges.every((b) => b.s >= destS);
     if (!state.won && allDocked) {
       state.won = true;
-      const lvl = levels[state.levelIndex];
+      playTone(523.25, 0.14, "sine", 0.08);
+      setTimeout(() => playTone(659.25, 0.18, "sine", 0.08), 110);
+      setTimeout(() => playTone(783.99, 0.25, "sine", 0.08), 220);
+
       if (state.levelIndex + 1 > state.unlockedLevel - 1 && state.levelIndex + 1 < levels.length) {
         state.unlockedLevel = state.levelIndex + 2;
       }
-      winTitle.textContent = `Level ${lvl.id} Complete!`;
+      winTitle.textContent =
+        state.levelIndex === levels.length - 1
+          ? "Final Victory!"
+          : `Level ${lvl.id} Complete!`;
+      winStats.textContent = `Time: ${state.elapsedTime.toFixed(1)}s • Switches: ${state.switchesUsed} • Water: ${Math.round(state.waterLevel * 100)}%`;
       if (state.levelIndex < levels.length - 1) {
         winDesc.textContent = `You conquered ${lvl.name}. Level ${lvl.id + 1} (${levels[state.levelIndex + 1].name}) is now unlocked!`;
         nextLevelBtn.style.display = "inline-block";
+        replayBtn.style.display = "none";
       } else {
         winDesc.textContent = `You mastered ${lvl.name} and completed all levels!`;
         nextLevelBtn.style.display = "none";
+        replayBtn.style.display = "inline-block";
       }
       winOverlay.classList.remove("hidden");
     }
