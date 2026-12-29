@@ -427,10 +427,21 @@
       }
     }
 
+    // Cross-lane displacement: a heavy barge in one lane displaces water into the other lane
+    let crossLaneFactor = 1.0;
+    const isLane1 = laneOffset < 0;
+    for (const other of state.barges) {
+      const otherIsLane1 = other.offset < 0;
+      if (otherIsLane1 !== isLane1 && Math.abs(other.s - s) < 130) {
+        // Presence of a heavy barge in the opposite lane intensifies flow in this lane
+        crossLaneFactor += 0.35;
+      }
+    }
+
     // Two separate water lanes with opposite current directions:
     // Lane 1 (offset < 0): Downstream (-s); Lane 2 (offset >= 0): Upstream eddy (+s)
-    const laneDir = laneOffset < 0 ? 1 : -0.45;
-    return (base + surge + sluiceBoost) * panelFactor * laneDir;
+    const laneDir = isLane1 ? 1 : -0.45;
+    return (base + surge + sluiceBoost) * panelFactor * crossLaneFactor * laneDir;
   }
 
   function update(dt) {
