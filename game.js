@@ -3,6 +3,7 @@
   const ctx = canvas.getContext("2d");
 
   const statLevel = document.getElementById("stat-level");
+  const statTime = document.getElementById("stat-time");
   const statProgress = document.getElementById("stat-progress");
   const statTension = document.getElementById("stat-tension");
   const statBrake = document.getElementById("stat-brake");
@@ -215,11 +216,25 @@
       name: "Twin Lock",
       currentBase: -50,
       currentSurge: 18,
+      timeLimit: 0,
       barriers: [
         { s: totalChannelLen * 0.22, blockedSide: -1 },
         { s: totalChannelLen * 0.42, blockedSide: 1 },
         { s: totalChannelLen * 0.62, blockedSide: -1 },
         { s: totalChannelLen * 0.80, blockedSide: 1 },
+      ],
+    },
+    {
+      id: 6,
+      name: "Grand Monsoon (Final)",
+      currentBase: -56,
+      currentSurge: 20,
+      timeLimit: 120,
+      barriers: [
+        { s: totalChannelLen * 0.22, blockedSide: 1 },
+        { s: totalChannelLen * 0.44, blockedSide: -1 },
+        { s: totalChannelLen * 0.64, blockedSide: 1 },
+        { s: totalChannelLen * 0.82, blockedSide: -1 },
       ],
     },
   ];
@@ -259,6 +274,8 @@
     ropeTension: 0,
     sluiceOpen: true,
     waterLevel: 0.55, // 0.35 to 1.0 (monsoon runoff)
+    timeLeft: 0,
+    failed: false,
     won: false,
     mirrors: [
       { x: 905, y: 145, angle: 0, targetAngle: 0 },
@@ -283,6 +300,8 @@
     state.bargeV = 0;
     state.bargeOffset = -11;
     state.won = false;
+    state.failed = false;
+    state.timeLeft = levels[state.levelIndex].timeLimit || 0;
     winOverlay.classList.add("hidden");
     state.player.x = 1030;
     state.player.y = 165;
@@ -472,7 +491,22 @@
   }
 
   function update(dt) {
+    if (state.won || state.failed) return;
     state.time += dt;
+
+    // Countdown timer for timed final challenge
+    const lvl = levels[state.levelIndex];
+    if (lvl.timeLimit > 0) {
+      state.timeLeft = Math.max(0, state.timeLeft - dt);
+      if (state.timeLeft <= 0) {
+        state.failed = true;
+        winTitle.textContent = "Time's Up!";
+        winDesc.textContent = "The monsoon surge overwhelmed the schedule. Try again!";
+        nextLevelBtn.style.display = "none";
+        winOverlay.classList.remove("hidden");
+        return;
+      }
+    }
 
     // Monsoon runoff: periodic heavy surges raise water level; open sluice drains it faster
     const monsoonInflow = 0.045 + Math.max(0, Math.sin(state.time * 0.55)) * 0.055;
@@ -635,8 +669,20 @@
       winOverlay.classList.remove("hidden");
     }
 
+    // Fail if sluice overflows completely on timed final challenge
+    if (lvl.timeLimit > 0 && state.waterLevel >= 0.99) {
+      state.failed = true;
+      winTitle.textContent = "Sluice Overflow!";
+      winDesc.textContent = "The terrace bunds overflowed! Keep the sluice open to drain excess runoff.";
+      nextLevelBtn.style.display = "none";
+      winOverlay.classList.remove("hidden");
+      return;
+    }
+
     // Update HUD
-    statLevel.textContent = `${levels[state.levelIndex].id} - ${levels[state.levelIndex].name}`;
+    statLevel.textContent = `${lvl.id} - ${lvl.name}`;
+    statTime.textContent = lvl.timeLimit > 0 ? `${Math.ceil(state.timeLeft)}s` : "--";
+    statTime.style.color = lvl.timeLimit > 0 && state.timeLeft <= 20 ? "#e06d53" : "#f6f8ee";
     const p1 = Math.round(Math.max(0, Math.min(100, ((state.barges[0].s - startS) / (destS - startS)) * 100)));
     const p2 = Math.round(Math.max(0, Math.min(100, ((state.barges[1].s - startS) / (destS - startS)) * 100)));
     const progress = Math.round((p1 + p2) * 0.5);
