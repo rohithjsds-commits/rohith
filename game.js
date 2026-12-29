@@ -297,6 +297,15 @@
     state.mouseDragging = false;
   });
 
+  function getCurrentAt(s) {
+    // Base downstream current (negative s direction), stronger when sluice is open
+    const base = state.sluiceOpen ? -28 : -9;
+    // Gentle pulsing surge + slightly faster flow near the upper sluice
+    const surge = Math.sin(state.time * 1.4 - s * 0.012) * (state.sluiceOpen ? 8 : 3);
+    const sluiceBoost = s > totalChannelLen * 0.65 && state.sluiceOpen ? -10 : 0;
+    return base + surge + sluiceBoost;
+  }
+
   function update(dt) {
     state.time += dt;
 
@@ -360,8 +369,8 @@
     const dy = state.capstan.y - bargePos.y;
     const distToCapstan = Math.hypot(dx, dy);
 
-    // Calm downstream water current
-    const currentForce = state.sluiceOpen ? -18 : -6;
+    // Moving water current affecting the barge
+    const currentForce = getCurrentAt(state.bargeS);
     let totalForce = currentForce;
 
     // Towline spring force when taut
@@ -528,15 +537,30 @@
     ctx.lineWidth = 26;
     ctx.stroke();
 
-    // Flowing water particles
-    ctx.fillStyle = "rgba(210, 245, 250, 0.45)";
+    // Flowing water streaks & directional chevrons
     for (const p of state.waterParticles) {
       const pos = sampleChannelAt(p.s);
       const nx = -Math.sin(pos.angle);
       const ny = Math.cos(pos.angle);
+      const px = pos.x + nx * p.offset;
+      const py = pos.y + ny * p.offset;
+
+      ctx.save();
+      ctx.translate(px, py);
+      // Point downstream (opposite of channel +s direction)
+      ctx.rotate(pos.angle + Math.PI);
+      ctx.strokeStyle = state.sluiceOpen
+        ? "rgba(215, 248, 255, 0.55)"
+        : "rgba(215, 248, 255, 0.3)";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(pos.x + nx * p.offset, pos.y + ny * p.offset, p.size, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(-6, 0);
+      ctx.lineTo(4, 0);
+      ctx.moveTo(1, -2.5);
+      ctx.lineTo(5, 0);
+      ctx.lineTo(1, 2.5);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Destination marker at upper quay
