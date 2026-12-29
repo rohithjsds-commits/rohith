@@ -151,7 +151,10 @@
       radius: 34,
       angle: 0,
       angVel: 0,
-      brake: false,
+      brake: true,
+      teeth: 16,
+      lastTooth: 0,
+      pawlKick: 0,
     },
     ropeLength: 0,
     ropeTension: 0,
@@ -170,7 +173,9 @@
     state.player.engaged = null;
     state.capstan.angle = 0;
     state.capstan.angVel = 0;
-    state.capstan.brake = false;
+    state.capstan.brake = true;
+    state.capstan.lastTooth = 0;
+    state.capstan.pawlKick = 0;
     state.sluiceOpen = true;
     const bargePos = sampleChannelAt(state.bargeS);
     state.ropeLength = Math.hypot(
@@ -308,18 +313,33 @@
         : 0;
 
     if (windInput !== 0) {
-      const targetVel = windInput * 3.2;
-      state.capstan.angVel += (targetVel - state.capstan.angVel) * Math.min(1, dt * 8);
-      if (windInput > 0 && state.capstan.brake) {
-        // Ratchet allows winding forward even with brake engaged
-      } else if (windInput < 0 && state.capstan.brake) {
+      const targetVel = windInput * 3.0;
+      if (windInput < 0 && state.capstan.brake) {
+        // Ratchet pawl prevents unwinding while engaged
         state.capstan.angVel = 0;
+      } else {
+        state.capstan.angVel += (targetVel - state.capstan.angVel) * Math.min(1, dt * 8);
       }
     } else {
       state.capstan.angVel *= Math.pow(0.05, dt);
+      // If ratchet is off and chain is taut, tension slowly unwinds the drum
+      if (!state.capstan.brake && state.ropeTension > 0.05) {
+        state.capstan.angVel -= state.ropeTension * 1.4 * dt;
+      }
     }
 
     state.capstan.angle += state.capstan.angVel * dt;
+    // Detect ratchet tooth clicks for visual pawl kick
+    const toothStep = (Math.PI * 2) / state.capstan.teeth;
+    const currentTooth = Math.floor(state.capstan.angle / toothStep);
+    if (currentTooth !== state.capstan.lastTooth) {
+      state.capstan.lastTooth = currentTooth;
+      if (state.capstan.brake) {
+        state.capstan.pawlKick = 1;
+      }
+    }
+    state.capstan.pawlKick = Math.max(0, state.capstan.pawlKick - dt * 8);
+
     state.ropeLength = Math.max(
       55,
       Math.min(totalChannelLen + 120, state.ropeLength - state.capstan.angVel * 30 * dt)
@@ -529,11 +549,36 @@
     ctx.fill();
     ctx.stroke();
 
-    // Capstan base
+    // Capstan base & ratchet gear
     ctx.fillStyle = "#4a3828";
     ctx.beginPath();
-    ctx.arc(cx, cy, state.capstan.radius + 6, 0, Math.PI * 2);
+    ctx.arc(cx, cy, state.capstan.radius + 7, 0, Math.PI * 2);
     ctx.fill();
+
+    // Ratchet teeth ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.capstan.angle);
+    ctx.fillStyle = "#8a9499";
+    const teeth = state.capstan.teeth;
+    for (let i = 0; i < teeth; i++) {
+      ctx.rotate((Math.PI * 2) / teeth);
+      ctx.beginPath();
+      ctx.moveTo(state.capstan.radius + 1, -3);
+      ctx.lineTo(state.capstan.radius + 8, 0);
+      ctx.lineTo(state.capstan.radius + 1, 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Ratchet pawl on quay
+    ctx.save();
+    ctx.translate(cx - state.capstan.radius - 12, cy - 10);
+    ctx.rotate(state.capstan.brake ? -0.15 + state.capstan.pawlKick * 0.25 : -0.65);
+    ctx.fillStyle = state.capstan.brake ? "#d96b43" : "#7c8589";
+    ctx.fillRect(0, -3, 18, 6);
+    ctx.restore();
 
     // Capstan drum
     ctx.fillStyle = "#7d5938";
@@ -568,25 +613,42 @@
     const pos = sampleChannelAt(state.bargeS);
     const bob = Math.sin(state.time * 2.8) * 2.2;
 
-    // Towline rope from capstan to barge bow
+    // Anchor chain from capstan to barge bow
     const bowX = pos.x + Math.cos(pos.angle) * 28;
     const bowY = pos.y + Math.sin(pos.angle) * 28 + bob;
     const dist = Math.hypot(state.capstan.x - bowX, state.capstan.y - bowY);
     const slack = Math.max(0, state.ropeLength - dist);
 
-    ctx.strokeStyle =
+    const midX = (state.capstan.x + bowX) * 0.5;
+    const midY = (state.capstan.y + bowY) * 0.5 + Math.min(48, slack * 0.35);
+
+    const linkCount = Math.max(8, Math.floor(dist / 14));
+    const linkColor =
       state.ropeTension > 0.65
         ? "#e6a85c"
         : state.ropeTension > 0.2
-        ? "#d9c29c"
-        : "#b09c7a";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(state.capstan.x, state.capstan.y);
-    const midX = (state.capstan.x + bowX) * 0.5;
-    const midY = (state.capstan.y + bowY) * 0.5 + Math.min(45, slack * 0.35);
-    ctx.quadraticCurveTo(midX, midY, bowX, bowY);
-    ctx.stroke();
+        ? "#b8c0c4"
+        : "#7e888c";
+
+    ctx.strokeStyle = linkColor;
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < linkCount; i++) {
+      const t = (i + 0.5) / linkCount;
+      const omt = 1 - t;
+      const lx = omt * omt * state.capstan.x + 2 * omt * t * midX + t * t * bowX;
+      const ly = omt * omt * state.capstan.y + 2 * omt * t * midY + t * t * bowY;
+      const tx = 2 * omt * (midX - state.capstan.x) + 2 * t * (bowX - midX);
+      const ty = 2 * omt * (midY - state.capstan.y) + 2 * t * (bowY - midY);
+      const ang = Math.atan2(ty, tx);
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5.5, i % 2 === 0 ? 2.6 : 1.8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Barge hull
     ctx.save();
