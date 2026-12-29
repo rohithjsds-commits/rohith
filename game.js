@@ -187,6 +187,18 @@
         { s: totalChannelLen * 0.72, blockedSide: -1 },
       ],
     },
+    {
+      id: 4,
+      name: "Solar Lock",
+      currentBase: -44,
+      currentSurge: 16,
+      barriers: [
+        { s: totalChannelLen * 0.25, blockedSide: 1 },
+        { s: totalChannelLen * 0.48, blockedSide: -1 },
+        { s: totalChannelLen * 0.68, blockedSide: 1 },
+        { s: totalChannelLen * 0.84, blockedSide: -1 },
+      ],
+    },
   ];
 
   // Game state
