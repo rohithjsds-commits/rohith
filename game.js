@@ -139,17 +139,25 @@
       id: "mirrorSwitch1",
       label: "Mirror Switch 1",
       mirrorIndex: 0,
-      x: 935,
-      y: 205,
+      x: 910,
+      y: 215,
       actionText: "Rotate Mirror 1 (+45°)",
     },
     {
       id: "mirrorSwitch2",
       label: "Mirror Switch 2",
       mirrorIndex: 1,
-      x: 1035,
-      y: 175,
+      x: 990,
+      y: 190,
       actionText: "Rotate Mirror 2 (+45°)",
+    },
+    {
+      id: "mirrorSwitch3",
+      label: "Mirror Switch 3",
+      mirrorIndex: 2,
+      x: 1060,
+      y: 165,
+      actionText: "Rotate Mirror 3 (+45°)",
     },
     {
       id: "capstan",
@@ -253,8 +261,9 @@
     waterLevel: 0.55, // 0.35 to 1.0 (monsoon runoff)
     won: false,
     mirrors: [
-      { x: 935, y: 140, angle: 0, targetAngle: 0 },
-      { x: 1035, y: 110, angle: Math.PI / 4, targetAngle: Math.PI / 4 },
+      { x: 905, y: 145, angle: 0, targetAngle: 0 },
+      { x: 985, y: 120, angle: Math.PI / 4, targetAngle: Math.PI / 4 },
+      { x: 1060, y: 95, angle: Math.PI / 2, targetAngle: Math.PI / 2 },
     ],
     keys: new Set(),
     mouseDragging: false,
@@ -509,7 +518,7 @@
 
     if (windInput !== 0) {
       // Anchor chain resistance: winding against high tension slows the capstan
-      const loadResistance = windInput > 0 ? Math.max(0.28, 1 - state.ropeTension * 0.72) : 1;
+      const loadResistance = windInput > 0 ? Math.max(0.22, 1 - state.ropeTension * 0.78) : 1;
       const targetVel = windInput * 3.0 * loadResistance;
       if (windInput < 0 && state.capstan.brake) {
         // Ratchet pawl prevents unwinding while engaged
