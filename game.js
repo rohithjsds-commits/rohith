@@ -6,6 +6,8 @@
   const statTension = document.getElementById("stat-tension");
   const statBrake = document.getElementById("stat-brake");
   const statSluice = document.getElementById("stat-sluice");
+  const statMode = document.getElementById("stat-mode");
+  const controlsHint = document.getElementById("controls-hint");
 
   // Logical coordinate space (16:9) scaled to fit any screen
   const WORLD_W = 1280;
@@ -110,11 +112,39 @@
     };
   }
 
+  // Sluice gate position along channel
+  const sluicePos = sampleChannelAt(totalChannelLen * 0.82);
+
+  // Interaction points along the upper hillside path
+  const interactionPoints = [
+    {
+      id: "sluice",
+      label: "Sluice Gate",
+      x: sluicePos.x - 10,
+      y: sluicePos.y - 44,
+      actionText: "Toggle Sluice",
+    },
+    {
+      id: "capstan",
+      label: "Capstan",
+      x: 1125,
+      y: 145,
+      actionText: "Operate Capstan",
+    },
+  ];
+
   // Game state
   const state = {
     time: 0,
     bargeS: 70, // distance along channel
     bargeV: 0,  // velocity along channel
+    player: {
+      x: 1030,
+      y: 165,
+      speed: 210,
+      facing: 1,
+      engaged: null, // null | "capstan"
+    },
     capstan: {
       x: 1125,
       y: 145,
@@ -135,6 +165,9 @@
   function resetGame() {
     state.bargeS = 70;
     state.bargeV = 0;
+    state.player.x = 1030;
+    state.player.y = 165;
+    state.player.engaged = null;
     state.capstan.angle = 0;
     state.capstan.angVel = 0;
     state.capstan.brake = false;
@@ -158,6 +191,19 @@
     });
   }
 
+  function getNearestInteractionPoint(maxDist = 85) {
+    let best = null;
+    let bestDist = maxDist;
+    for (const pt of interactionPoints) {
+      const d = Math.hypot(state.player.x - pt.x, state.player.y - pt.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = pt;
+      }
+    }
+    return best;
+  }
+
   // Input handling
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
@@ -167,8 +213,24 @@
     if (k === " " && !state.keys.has(" ")) {
       state.capstan.brake = !state.capstan.brake;
     }
-    if (k === "e" && !state.keys.has("e")) {
-      state.sluiceOpen = !state.sluiceOpen;
+    if ((k === "f" || k === "enter") && !state.keys.has(k)) {
+      if (state.player.engaged === "capstan") {
+        state.player.engaged = null;
+      } else {
+        const near = getNearestInteractionPoint();
+        if (near) {
+          if (near.id === "capstan") {
+            state.player.engaged = "capstan";
+            state.player.x = near.x - 44;
+            state.player.y = near.y + 12;
+          } else if (near.id === "sluice") {
+            state.sluiceOpen = !state.sluiceOpen;
+          }
+        }
+      }
+    }
+    if (k === "escape" && state.player.engaged) {
+      state.player.engaged = null;
     }
     if (k === "r") {
       resetGame();
@@ -224,10 +286,26 @@
   function update(dt) {
     state.time += dt;
 
-    // Capstan keyboard control
+    // Player movement between interaction points when not engaged
+    if (!state.player.engaged) {
+      const moveX =
+        (state.keys.has("d") || state.keys.has("arrowright") ? 1 : 0) -
+        (state.keys.has("a") || state.keys.has("arrowleft") ? 1 : 0);
+      if (moveX !== 0) {
+        state.player.facing = moveX;
+        state.player.x = Math.max(880, Math.min(1170, state.player.x + moveX * state.player.speed * dt));
+        // Follow gentle hillside slope between sluice and quay
+        const t = (state.player.x - 880) / (1170 - 880);
+        state.player.y = 225 - t * 75;
+      }
+    }
+
+    // Capstan keyboard control (only when engaged at capstan)
     const windInput =
-      (state.keys.has("w") || state.keys.has("arrowup") ? 1 : 0) -
-      (state.keys.has("s") || state.keys.has("arrowdown") ? 1 : 0);
+      state.player.engaged === "capstan"
+        ? (state.keys.has("w") || state.keys.has("arrowup") ? 1 : 0) -
+          (state.keys.has("s") || state.keys.has("arrowdown") ? 1 : 0)
+        : 0;
 
     if (windInput !== 0) {
       const targetVel = windInput * 3.2;
@@ -293,6 +371,21 @@
     statTension.textContent = `${Math.round(state.ropeTension * 100)}%`;
     statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
     statSluice.textContent = state.sluiceOpen ? "OPEN" : "CLOSED";
+    statMode.textContent = state.player.engaged === "capstan" ? "CAPSTAN" : "WALKING";
+
+    if (state.player.engaged === "capstan") {
+      controlsHint.innerHTML =
+        '<span><kbd>W</kbd>/<kbd>↑</kbd> Wind</span>' +
+        '<span><kbd>S</kbd>/<kbd>↓</kbd> Unwind</span>' +
+        '<span><kbd>Space</kbd> Brake</span>' +
+        '<span><kbd>F</kbd> / <kbd>Esc</kbd> Step Away</span>';
+    } else {
+      controlsHint.innerHTML =
+        '<span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move</span>' +
+        '<span><kbd>F</kbd> Interact</span>' +
+        '<span><kbd>Space</kbd> Brake</span>' +
+        '<span><kbd>R</kbd> Reset</span>';
+    }
   }
 
   function drawSkyAndHills() {
@@ -542,7 +635,84 @@
     drawWaterChannel();
     drawQuayAndCapstan();
     drawBargeAndRope();
+    drawPlayerAndPrompts();
 
+    ctx.restore();
+  }
+
+  function drawPlayerAndPrompts() {
+    // Draw interaction point markers
+    const near = state.player.engaged ? null : getNearestInteractionPoint();
+    for (const pt of interactionPoints) {
+      const isNear = near && near.id === pt.id;
+      ctx.save();
+      ctx.strokeStyle = isNear ? "#f6f8ee" : "rgba(216, 230, 195, 0.4)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, isNear ? 44 : 36, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      if (isNear) {
+        drawWorldPrompt(pt.x, pt.y - 54, `[F] ${pt.actionText}`);
+      }
+    }
+
+    if (state.player.engaged === "capstan") {
+      drawWorldPrompt(state.capstan.x, state.capstan.y - 58, "W / S: Wind • F: Leave");
+    }
+
+    // Draw player character
+    const px = state.player.x;
+    const py = state.player.y;
+    ctx.save();
+    ctx.translate(px, py);
+
+    // Shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(0, 14, 11, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Body
+    ctx.fillStyle = "#3f6a8a";
+    ctx.fillRect(-7, -8, 14, 20);
+
+    // Head
+    ctx.fillStyle = "#e6c39c";
+    ctx.beginPath();
+    ctx.arc(0, -14, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Straw hat
+    ctx.fillStyle = "#d9b96a";
+    ctx.beginPath();
+    ctx.moveTo(-13, -16);
+    ctx.lineTo(0, -25);
+    ctx.lineTo(13, -16);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawWorldPrompt(x, y, text) {
+    ctx.save();
+    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 18;
+    ctx.fillStyle = "rgba(20, 28, 22, 0.85)";
+    ctx.strokeStyle = "rgba(216, 230, 195, 0.5)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x - w * 0.5, y - 14, w, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f6f8ee";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y - 2);
     ctx.restore();
   }
 
