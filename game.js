@@ -8,6 +8,7 @@
   const statBrake = document.getElementById("stat-brake");
   const statSluice = document.getElementById("stat-sluice");
   const statLane = document.getElementById("stat-lane");
+  const statBarge = document.getElementById("stat-barge");
   const statMode = document.getElementById("stat-mode");
   const controlsHint = document.getElementById("controls-hint");
   const winOverlay = document.getElementById("win-overlay");
@@ -207,9 +208,14 @@
     time: 0,
     levelIndex: 1, // Start on Level 2 (combines moving currents, chain resistance, and obstacles)
     unlockedLevel: 2,
-    bargeS: startS, // distance along channel
-    bargeV: 0,  // velocity along channel
-    bargeOffset: 0, // lateral offset across channel (-14 to +14)
+    activeBargeIndex: 0,
+    barges: [
+      { id: 1, name: "Barge 1", s: startS, v: 0, offset: -11, ropeLength: 0, ropeTension: 0, color: "#6e472b" },
+      { id: 2, name: "Barge 2", s: startS + 45, v: 0, offset: 11, ropeLength: 0, ropeTension: 0, color: "#4e5d6c" },
+    ],
+    bargeS: startS, // synced with active barge
+    bargeV: 0,
+    bargeOffset: -11,
     player: {
       x: 1030,
       y: 165,
@@ -243,9 +249,16 @@
   };
 
   function resetGame() {
+    state.activeBargeIndex = 0;
+    state.barges[0].s = startS;
+    state.barges[0].v = 0;
+    state.barges[0].offset = -11;
+    state.barges[1].s = startS + 45;
+    state.barges[1].v = 0;
+    state.barges[1].offset = 11;
     state.bargeS = startS;
     state.bargeV = 0;
-    state.bargeOffset = 0;
+    state.bargeOffset = -11;
     state.won = false;
     winOverlay.classList.add("hidden");
     state.player.x = 1030;
@@ -257,11 +270,12 @@
     state.capstan.lastTooth = 0;
     state.capstan.pawlKick = 0;
     state.sluiceOpen = true;
-    const bargePos = sampleChannelAt(state.bargeS);
-    state.ropeLength = Math.hypot(
-      state.capstan.x - bargePos.x,
-      state.capstan.y - bargePos.y
-    );
+    for (const b of state.barges) {
+      const bPos = sampleChannelAt(b.s);
+      b.ropeLength = Math.hypot(state.capstan.x - bPos.x, state.capstan.y - bPos.y);
+      b.ropeTension = 0;
+    }
+    state.ropeLength = state.barges[0].ropeLength;
     state.ropeTension = 0;
   }
   resetGame();
@@ -326,6 +340,16 @@
     }
     if (k === "escape" && state.player.engaged) {
       state.player.engaged = null;
+    }
+    if ((k === "q" || k === "tab") && !state.keys.has(k)) {
+      e.preventDefault();
+      state.activeBargeIndex = (state.activeBargeIndex + 1) % state.barges.length;
+      const active = state.barges[state.activeBargeIndex];
+      state.bargeS = active.s;
+      state.bargeV = active.v;
+      state.bargeOffset = active.offset;
+      state.ropeLength = active.ropeLength;
+      state.ropeTension = active.ropeTension;
     }
     if (k === "r") {
       resetGame();
@@ -484,49 +508,56 @@
       Math.min(totalChannelLen + 120, state.ropeLength - state.capstan.angVel * 30 * dt)
     );
 
-    // Barge physics along channel
-    const bargePos = sampleChannelAt(state.bargeS);
-    const dx = state.capstan.x - bargePos.x;
-    const dy = state.capstan.y - bargePos.y;
-    const distToCapstan = Math.hypot(dx, dy);
+    // Sync active barge from capstan/steering
+    const activeBarge = state.barges[state.activeBargeIndex];
+    activeBarge.offset = state.bargeOffset;
+    activeBarge.ropeLength = state.ropeLength;
 
-    // Moving water current affecting the barge
-    const currentForce = getCurrentAt(state.bargeS);
-    let totalForce = currentForce;
-
-    // Towline spring force when taut
-    const stretch = distToCapstan - state.ropeLength;
-    if (stretch > 0) {
-      const k = 260;
-      const pull = stretch * k;
-      totalForce += pull;
-      state.ropeTension = Math.min(1, stretch / 45);
-    } else {
-      state.ropeTension *= Math.pow(0.02, dt);
-    }
-
-    // Water drag
-    const drag = -state.bargeV * 3.4;
-    totalForce += drag;
-
-    state.bargeV += totalForce * dt;
-    let nextS = Math.max(40, Math.min(totalChannelLen - 35, state.bargeS + state.bargeV * dt));
-
-    // Check wooden barriers at narrow passages
+    // Physics for both heavy barges
     const activeBarriers = levels[state.levelIndex].barriers;
-    for (const b of activeBarriers) {
-      const distToBarrier = Math.abs(nextS - b.s);
-      if (distToBarrier < 20) {
-        const isBlocked =
-          (b.blockedSide < 0 && state.bargeOffset < 3) ||
-          (b.blockedSide > 0 && state.bargeOffset > -3);
-        if (isBlocked && state.bargeS < b.s && nextS >= b.s - 18) {
-          nextS = b.s - 18;
-          state.bargeV = Math.min(0, state.bargeV);
+    for (let i = 0; i < state.barges.length; i++) {
+      const b = state.barges[i];
+      const bPos = sampleChannelAt(b.s);
+      const dx = state.capstan.x - bPos.x;
+      const dy = state.capstan.y - bPos.y;
+      const distToCapstan = Math.hypot(dx, dy);
+
+      const currentForce = getCurrentAt(b.s, b.offset);
+      let totalForce = currentForce * 0.85; // heavy barge inertia
+
+      if (i === state.activeBargeIndex) {
+        const stretch = distToCapstan - b.ropeLength;
+        if (stretch > 0) {
+          totalForce += stretch * 220;
+          b.ropeTension = Math.min(1, stretch / 45);
+        } else {
+          b.ropeTension *= Math.pow(0.02, dt);
+        }
+        state.ropeTension = b.ropeTension;
+      } else {
+        b.ropeTension *= Math.pow(0.02, dt);
+      }
+
+      totalForce += -b.v * 4.2; // heavy barge water drag
+      b.v += totalForce * dt;
+      let nextS = Math.max(40, Math.min(totalChannelLen - 35, b.s + b.v * dt));
+
+      for (const bar of activeBarriers) {
+        if (Math.abs(nextS - bar.s) < 20) {
+          const isBlocked =
+            (bar.blockedSide < 0 && b.offset < 3) ||
+            (bar.blockedSide > 0 && b.offset > -3);
+          if (isBlocked && b.s < bar.s && nextS >= bar.s - 18) {
+            nextS = bar.s - 18;
+            b.v = Math.min(0, b.v);
+          }
         }
       }
+      b.s = nextS;
     }
-    state.bargeS = nextS;
+
+    state.bargeS = activeBarge.s;
+    state.bargeV = activeBarge.v;
 
     // Update water particles: Lane 1 (offset < 0) flows downstream, Lane 2 (offset >= 0) flows upstream
     const flowMult = state.sluiceOpen ? 1.0 : 0.3;
@@ -542,8 +573,9 @@
       }
     }
 
-    // Check destination arrival
-    if (!state.won && state.bargeS >= destS) {
+    // Check destination arrival (both heavy barges must reach destS)
+    const allDocked = state.barges.every((b) => b.s >= destS);
+    if (!state.won && allDocked) {
       state.won = true;
       const lvl = levels[state.levelIndex];
       if (state.levelIndex + 1 > state.unlockedLevel - 1 && state.levelIndex + 1 < levels.length) {
@@ -562,10 +594,12 @@
 
     // Update HUD
     statLevel.textContent = `${levels[state.levelIndex].id} - ${levels[state.levelIndex].name}`;
-    const progress = Math.round(
-      ((state.bargeS - startS) / (destS - startS)) * 100
-    );
-    statProgress.textContent = `${Math.max(0, Math.min(100, progress))}%`;
+    const p1 = Math.max(0, Math.min(100, ((state.barges[0].s - startS) / (destS - startS)) * 100));
+    const p2 = Math.max(0, Math.min(100, ((state.barges[1].s - startS) / (destS - startS)) * 100));
+    const progress = Math.round((p1 + p2) * 0.5);
+    statProgress.textContent = `${progress}%`;
+    const activePct = Math.round(state.activeBargeIndex === 0 ? p1 : p2);
+    statBarge.textContent = `BARGE ${state.activeBargeIndex + 1} (${activePct}%)`;
     const tensionPct = Math.round(state.ropeTension * 100);
     statTension.textContent = tensionPct >= 75 ? `${tensionPct}% (HIGH)` : `${tensionPct}%`;
     statTension.style.color = tensionPct >= 75 ? "#e6a85c" : "#f6f8ee";
@@ -578,9 +612,10 @@
       controlsHint.innerHTML =
         '<span><kbd>W</kbd>/<kbd>↑</kbd> Wind</span>' +
         '<span><kbd>S</kbd>/<kbd>↓</kbd> Unwind</span>' +
-        '<span><kbd>A</kbd>/<kbd>D</kbd> Steer Barge</span>' +
+        '<span><kbd>A</kbd>/<kbd>D</kbd> Switch Lane</span>' +
+        '<span><kbd>Q</kbd> Switch Barge</span>' +
         '<span><kbd>Space</kbd> Brake</span>' +
-        '<span><kbd>F</kbd> / <kbd>Esc</kbd> Step Away</span>';
+        '<span><kbd>F</kbd> Leave</span>';
     } else {
       controlsHint.innerHTML =
         '<span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move</span>' +
@@ -926,85 +961,91 @@
   }
 
   function drawBargeAndRope() {
-    const pos = sampleChannelAt(state.bargeS);
-    const nx = -Math.sin(pos.angle);
-    const ny = Math.cos(pos.angle);
-    const bx = pos.x + nx * state.bargeOffset;
-    const by = pos.y + ny * state.bargeOffset;
-    const bob = Math.sin(state.time * 2.8) * 2.2;
+    for (let i = 0; i < state.barges.length; i++) {
+      const b = state.barges[i];
+      const isActive = i === state.activeBargeIndex;
+      const pos = sampleChannelAt(b.s);
+      const nx = -Math.sin(pos.angle);
+      const ny = Math.cos(pos.angle);
+      const bx = pos.x + nx * b.offset;
+      const by = pos.y + ny * b.offset;
+      const bob = Math.sin(state.time * 2.8 + i * 1.5) * 2.2;
 
-    // Anchor chain from capstan to barge bow
-    const bowX = bx + Math.cos(pos.angle) * 28;
-    const bowY = by + Math.sin(pos.angle) * 28 + bob;
-    const dist = Math.hypot(state.capstan.x - bowX, state.capstan.y - bowY);
-    const slack = Math.max(0, state.ropeLength - dist);
+      if (isActive) {
+        // Anchor chain from capstan to active barge bow
+        const bowX = bx + Math.cos(pos.angle) * 28;
+        const bowY = by + Math.sin(pos.angle) * 28 + bob;
+        const dist = Math.hypot(state.capstan.x - bowX, state.capstan.y - bowY);
+        const slack = Math.max(0, b.ropeLength - dist);
 
-    const midX = (state.capstan.x + bowX) * 0.5;
-    const midY = (state.capstan.y + bowY) * 0.5 + Math.min(48, slack * 0.35);
+        const midX = (state.capstan.x + bowX) * 0.5;
+        const midY = (state.capstan.y + bowY) * 0.5 + Math.min(48, slack * 0.35);
 
-    const linkCount = Math.max(8, Math.floor(dist / 14));
-    const linkColor =
-      state.ropeTension > 0.75
-        ? "#e06d53"
-        : state.ropeTension > 0.4
-        ? "#e6a85c"
-        : state.ropeTension > 0.15
-        ? "#b8c0c4"
-        : "#7e888c";
+        const linkCount = Math.max(8, Math.floor(dist / 14));
+        const linkColor =
+          b.ropeTension > 0.75
+            ? "#e06d53"
+            : b.ropeTension > 0.4
+            ? "#e6a85c"
+            : b.ropeTension > 0.15
+            ? "#b8c0c4"
+            : "#7e888c";
 
-    ctx.strokeStyle = linkColor;
-    ctx.lineWidth = 2.2;
-    for (let i = 0; i < linkCount; i++) {
-      const t = (i + 0.5) / linkCount;
-      const omt = 1 - t;
-      const lx = omt * omt * state.capstan.x + 2 * omt * t * midX + t * t * bowX;
-      const ly = omt * omt * state.capstan.y + 2 * omt * t * midY + t * t * bowY;
-      const tx = 2 * omt * (midX - state.capstan.x) + 2 * t * (bowX - midX);
-      const ty = 2 * omt * (midY - state.capstan.y) + 2 * t * (bowY - midY);
-      const ang = Math.atan2(ty, tx);
+        ctx.strokeStyle = linkColor;
+        ctx.lineWidth = 2.2;
+        for (let k = 0; k < linkCount; k++) {
+          const t = (k + 0.5) / linkCount;
+          const omt = 1 - t;
+          const lx = omt * omt * state.capstan.x + 2 * omt * t * midX + t * t * bowX;
+          const ly = omt * omt * state.capstan.y + 2 * omt * t * midY + t * t * bowY;
+          const tx = 2 * omt * (midX - state.capstan.x) + 2 * t * (bowX - midX);
+          const ty = 2 * omt * (midY - state.capstan.y) + 2 * t * (bowY - midY);
+          const ang = Math.atan2(ty, tx);
 
+          ctx.save();
+          ctx.translate(lx, ly);
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.5, k % 2 === 0 ? 2.6 : 1.8, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Barge hull
       ctx.save();
-      ctx.translate(lx, ly);
-      ctx.rotate(ang);
+      ctx.translate(bx, by + bob);
+      ctx.rotate(pos.angle);
+
+      // Water wake
+      ctx.fillStyle = "rgba(215, 245, 250, 0.22)";
       ctx.beginPath();
-      ctx.ellipse(0, 0, 5.5, i % 2 === 0 ? 2.6 : 1.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(-6, 0, 38, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wooden/stone hull
+      ctx.fillStyle = b.color;
+      ctx.strokeStyle = isActive ? "#f6f8ee" : "#3d2616";
+      ctx.lineWidth = isActive ? 2.8 : 2;
+      ctx.beginPath();
+      ctx.moveTo(32, 0);
+      ctx.lineTo(18, -13);
+      ctx.lineTo(-28, -13);
+      ctx.lineTo(-32, 0);
+      ctx.lineTo(-28, 13);
+      ctx.lineTo(18, 13);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
+
+      // Cargo crates
+      ctx.fillStyle = "#b58952";
+      ctx.fillRect(-18, -8, 14, 16);
+      ctx.fillStyle = "#9c7240";
+      ctx.fillRect(0, -7, 12, 14);
+
       ctx.restore();
     }
-
-    // Barge hull
-    ctx.save();
-    ctx.translate(bx, by + bob);
-    ctx.rotate(pos.angle);
-
-    // Water wake
-    ctx.fillStyle = "rgba(215, 245, 250, 0.22)";
-    ctx.beginPath();
-    ctx.ellipse(-6, 0, 38, 17, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Wooden hull
-    ctx.fillStyle = "#6e472b";
-    ctx.strokeStyle = "#3d2616";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(32, 0);
-    ctx.lineTo(18, -13);
-    ctx.lineTo(-28, -13);
-    ctx.lineTo(-32, 0);
-    ctx.lineTo(-28, 13);
-    ctx.lineTo(18, 13);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Cargo crates
-    ctx.fillStyle = "#b58952";
-    ctx.fillRect(-18, -8, 14, 16);
-    ctx.fillStyle = "#9c7240";
-    ctx.fillRect(0, -7, 12, 14);
-
-    ctx.restore();
   }
 
   function render() {
