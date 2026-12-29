@@ -7,6 +7,7 @@
   const statTension = document.getElementById("stat-tension");
   const statBrake = document.getElementById("stat-brake");
   const statSluice = document.getElementById("stat-sluice");
+  const statWater = document.getElementById("stat-water");
   const statLane = document.getElementById("stat-lane");
   const statBarge = document.getElementById("stat-barge");
   const statMode = document.getElementById("stat-mode");
@@ -249,6 +250,7 @@
     ropeLength: 0,
     ropeTension: 0,
     sluiceOpen: true,
+    waterLevel: 0.55, // 0.35 to 1.0 (monsoon runoff)
     won: false,
     mirrors: [
       { x: 935, y: 140, angle: 0, targetAngle: 0 },
@@ -282,6 +284,7 @@
     state.capstan.lastTooth = 0;
     state.capstan.pawlKick = 0;
     state.sluiceOpen = true;
+    state.waterLevel = 0.55;
     for (const b of state.barges) {
       const bPos = sampleChannelAt(b.s);
       b.ropeLength = Math.hypot(state.capstan.x - bPos.x, state.capstan.y - bPos.y);
@@ -450,14 +453,22 @@
       }
     }
 
+    // Dynamic water level intensifies currents during monsoon runoff
+    const runoffMult = 0.75 + state.waterLevel * 0.75;
+
     // Two separate water lanes with opposite current directions:
     // Lane 1 (offset < 0): Downstream (-s); Lane 2 (offset >= 0): Upstream eddy (+s)
     const laneDir = isLane1 ? 1 : -0.45;
-    return (base + surge + sluiceBoost) * panelFactor * crossLaneFactor * laneDir;
+    return (base + surge + sluiceBoost) * panelFactor * crossLaneFactor * runoffMult * laneDir;
   }
 
   function update(dt) {
     state.time += dt;
+
+    // Monsoon runoff: periodic heavy surges raise water level; open sluice drains it faster
+    const monsoonInflow = 0.045 + Math.max(0, Math.sin(state.time * 0.55)) * 0.055;
+    const drainRate = state.sluiceOpen ? 0.075 : 0.025;
+    state.waterLevel = Math.max(0.35, Math.min(1.0, state.waterLevel + (monsoonInflow - drainRate) * dt));
 
     // Smoothly rotate mirror panels toward their target 45-degree increments
     for (const m of state.mirrors) {
@@ -628,6 +639,10 @@
     statTension.style.color = tensionPct >= 75 ? "#e6a85c" : "#f6f8ee";
     statBrake.textContent = state.capstan.brake ? "ON" : "OFF";
     statSluice.textContent = state.sluiceOpen ? "CHANNEL" : "DIVERTED";
+    const waterPct = Math.round(state.waterLevel * 100);
+    const isOverflow = state.waterLevel >= 0.88;
+    statWater.textContent = isOverflow ? `${waterPct}% OVERFLOW!` : `${waterPct}%`;
+    statWater.style.color = isOverflow ? "#e06d53" : "#f6f8ee";
     statLane.textContent = state.bargeOffset < 0 ? "LANE 1 (DOWN)" : "LANE 2 (UP)";
     statMode.textContent = state.player.engaged === "capstan" ? "CAPSTAN" : "WALKING";
 
@@ -743,10 +758,20 @@
     });
     ctx.stroke();
 
-    // Channel water
-    ctx.strokeStyle = "#2d6a76";
-    ctx.lineWidth = 48;
+    // Channel water (widens & brightens during high monsoon water level)
+    ctx.strokeStyle = state.waterLevel >= 0.88 ? "#347c8a" : "#2d6a76";
+    ctx.lineWidth = 46 + state.waterLevel * 10;
     ctx.stroke();
+
+    // Overflow indicator ripples along banks when water level is critical
+    if (state.waterLevel >= 0.88) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(224, 109, 83, ${0.35 + Math.sin(state.time * 6) * 0.2})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 12]);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Subtle lighter water center
     ctx.strokeStyle = "#3c8391";
